@@ -10,3 +10,5 @@ dist/
 .DS_Store
 .DS_Store
 .DS_Store
+.local/share/pnpm/store
+node_modules
