@@ -1,4 +1,4 @@
--- Create users table for custom auth (not using Supabase Auth)
+-- 1. Users table (custom auth)
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email TEXT NOT NULL UNIQUE,
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_provider ON users(provider, provider_id);
 
--- Create sessions table for custom session management
+-- 2. Sessions table
 CREATE TABLE IF NOT EXISTS sessions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -26,33 +26,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
--- Fix org_members to reference our custom users table instead of auth.users
--- Drop the old FK constraint if it exists (from migration 002 referencing auth.users)
-DO $$
-BEGIN
-  -- Drop existing org_members table and recreate with correct FK
-  -- Only if the table references auth.users
-  IF EXISTS (
-    SELECT 1 FROM information_schema.table_constraints 
-    WHERE constraint_name LIKE '%org_members%user_id%' 
-    AND table_name = 'org_members'
-  ) THEN
-    -- Table exists, check if we need to alter the FK
-    NULL;
-  END IF;
-END $$;
-
--- Recreate org_members if it doesn't exist or fix FK
-CREATE TABLE IF NOT EXISTS org_members (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(org_id, user_id)
-);
-
--- Create organizations if not exists
+-- 3. Organizations table (must come before org_members and api_keys)
 CREATE TABLE IF NOT EXISTS organizations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
@@ -64,7 +38,17 @@ CREATE TABLE IF NOT EXISTS organizations (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Create api_keys if not exists
+-- 4. Org members (references both users and organizations)
+CREATE TABLE IF NOT EXISTS org_members (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(org_id, user_id)
+);
+
+-- 5. API keys (references organizations)
 CREATE TABLE IF NOT EXISTS api_keys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -78,7 +62,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
 
 CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash);
 
--- Create events if not exists
+-- 6. Events (references organizations and api_keys)
 CREATE TABLE IF NOT EXISTS events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id),
@@ -87,7 +71,6 @@ CREATE TABLE IF NOT EXISTS events (
   model TEXT NOT NULL,
   input_tokens INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0,
-  total_tokens INTEGER GENERATED ALWAYS AS (input_tokens + output_tokens) STORED,
   cost_usd NUMERIC(12, 8) NOT NULL DEFAULT 0,
   latency_ms INTEGER,
   status_code INTEGER,
@@ -99,7 +82,7 @@ CREATE INDEX IF NOT EXISTS idx_events_org_created ON events(org_id, created_at D
 CREATE INDEX IF NOT EXISTS idx_events_org_provider ON events(org_id, provider, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_org_model ON events(org_id, model, created_at DESC);
 
--- Create budgets if not exists
+-- 7. Budgets (references organizations)
 CREATE TABLE IF NOT EXISTS budgets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
